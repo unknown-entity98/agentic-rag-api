@@ -57,7 +57,9 @@ def retrieve_and_answer(query: str, groq_client, doc_id: str | None = None, n_re
     else:
         res= collection.query(query_embeddings = [q_embed], n_results = n_results) 
     print(res['metadatas'])
+    print(res['documents'][0])
     context = " ".join(res['documents'][0])
+    print("CONTEXT:", context[:500])
     response = groq_client.chat.completions.create(
         model = MODEL_NAME, messages = [
             {'role':'system', 'content':f'you are a helpful assistant who will use this context to answer the queries : {context}'},
@@ -81,14 +83,17 @@ def answer_directly(query: str) -> str:
 # query function
 @app.post('/ask')
 def ask_question(request: QueryRequest) -> QueryResponse:
-    decision = route_query(request.query)
-    print(f'Query:{request.query} --> decision: {decision}') # debugging
-    if 'YES' in decision:
+    if request.doc_id is not None:
         answer = retrieve_and_answer(request.query, groq_client, request.doc_id)
-    elif 'NO' in decision:
-        answer = answer_directly(request.query)
     else:
-        answer = answer_directly(request.query) # this is the default fallback
+        decision = route_query(request.query)
+        print(f'Query:{request.query} --> decision: {decision}') # debugging
+        if 'YES' in decision:
+            answer = retrieve_and_answer(request.query, groq_client, request.doc_id)
+        elif 'NO' in decision:
+            answer = answer_directly(request.query)
+        else:
+            answer = answer_directly(request.query) # this is the default fallback
 
     return QueryResponse(ans=answer)
 
@@ -126,15 +131,19 @@ def parse_pdf(file_path: str) -> str:
 
 def chunk_text(text: str, chunk_size: int = 500, chunk_overlap: int = 50) -> list[str]:
     """
-    Chunk the text with a simple method of taking consecutive text, 
-    store all the chunks in a list
+    Now we try to employ sentence based chunking to improve the quality of chunks for better retrieval.
     """
     chunks = []
-    start = 0
-    while start < len(text):
-        chunk = text[start: start + chunk_size]
-        chunks.append(chunk)
-        start = start + chunk_size - chunk_overlap
+    lines = text.split("\n")
+    current = ""
+    for line in lines:
+        if len(current) + len(line) > chunk_size:
+            chunks.append(current)
+            current = ""
+        current += line + '\n'
+    if current.strip():
+        chunks.append(current)
+
     return chunks
 
 # function to develop embeddings - enter the **Sentence Transformer**
