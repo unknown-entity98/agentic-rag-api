@@ -3,8 +3,14 @@
 # Agentic RAG chatbot that is made with FastAPI
 
 
-It chunks and embeds the documents in the uploads folder.
-You can test it using its standard FastAPI UI.
+## This  is V1!
+
+feat: complete RAG pipeline v1 with bash smoke test
+
+- line-aware chunking replacing character-based
+- doc_id metadata filtering in ChromaDB
+- conditional routing bypass when doc_id provided
+- automated smoke test: health check + upload + ask
 
 
 ### Automated Testing
