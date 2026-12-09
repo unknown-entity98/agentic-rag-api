@@ -7,7 +7,7 @@ from typing import Annotated
 from groq import Groq
 from dotenv import load_dotenv
 import chromadb
-import os, psutil, time
+import os, psutil, time, re
 
 load_dotenv()
 
@@ -131,19 +131,32 @@ def parse_pdf(file_path: str) -> str:
 
 def chunk_text(text: str, chunk_size: int = 500, chunk_overlap: int = 50) -> list[str]:
     """
-    Now we try to employ sentence based chunking to improve the quality of chunks for better retrieval.
+    Sentence-aware chunking with sentence-level overlap.
+    Sentences are packed into chunks of up to chunk_size characters. Each new chunk is
+    seeded with the trailing sentences of the previous one (up to chunk_overlap chars).
+    A single sentence longer than chunk_size is kept whole rather than dropped.
     """
-    chunks = []
-    lines = text.split("\n")
-    current = ""
-    for line in lines:
-        if len(current) + len(line) > chunk_size:
-            chunks.append(current)
-            current = ""
-        current += line + '\n'
-    if current.strip():
-        chunks.append(current)
+    # collapse PDF line wraps / double spaces, then split after . ! ? without eating them
+    sentences = re.split(r'(?<=[.!?])\s+', " ".join(text.split()))
+    sentences = [s for s in sentences if s]
 
+    chunks, current = [], []
+
+    for s in sentences:
+        if current and len(" ".join(current + [s])) > chunk_size:
+            chunks.append(" ".join(current))
+            # seed next chunk with trailing sentences totalling <= chunk_overlap chars
+            overlap, size = [], 0
+            for prev in reversed(current):
+                if size + len(prev) > chunk_overlap:
+                    break
+                overlap.insert(0, prev)
+                size += len(prev) + 1
+            current = overlap
+        current.append(s)
+
+    if current:
+        chunks.append(" ".join(current))
     return chunks
 
 # function to develop embeddings - enter the **Sentence Transformer**
