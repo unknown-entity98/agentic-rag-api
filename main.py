@@ -159,6 +159,65 @@ def chunk_text(text: str, chunk_size: int = 500, chunk_overlap: int = 50) -> lis
         chunks.append(" ".join(current))
     return chunks
 
+
+# (regex to split on, string to rejoin with) - coarsest boundary first, "" = hard char split
+_RECURSIVE_SEPS = [
+    (r"\n\s*\n", "\n\n"),         # paragraphs
+    (r"(?<=[.!?])\s+", " "),      # sentences (keeps the punctuation)
+    (r"\s+", " "),                # words
+    (None, ""),                   # characters (last resort)
+]
+
+
+def chunk_text_recursive(text: str, chunk_size: int = 500, chunk_overlap: int = 50,
+                         _level: int = 0) -> list[str]:
+    """
+    Recursive splitting: try the coarsest boundary first (paragraph), pack the pieces up to
+    chunk_size, and only descend to a finer boundary (sentence -> word -> char) for
+    pieces that are still too big. Overlap is by whole pieces at the level being merged.
+    """
+    if _level == 0:
+        # pypdf emits a hard \n at every visual line wrap, which is NOT a paragraph break:
+        # turn lone newlines into spaces, keep blank-line paragraph breaks
+        text = re.sub(r"(?<!\n)\n(?!\n)", " ", text)
+    text = text.strip()
+    if len(text) <= chunk_size:
+        return [text] if text else []
+
+    # first level (at or below _level) that actually occurs in the text
+    level = _level
+    while level < len(_RECURSIVE_SEPS) - 1 and not re.search(_RECURSIVE_SEPS[level][0], text):
+        level += 1
+    pattern, joiner = _RECURSIVE_SEPS[level]
+
+    if pattern is None:
+        return [text[i:i + chunk_size] for i in range(0, len(text), chunk_size)]
+    parts = [p for p in re.split(pattern, text) if p.strip()]
+
+    chunks, buf = [], []
+    for p in parts:
+        if len(p) > chunk_size:                      # piece too big: flush, then go finer
+            if buf:
+                chunks.append(joiner.join(buf))
+                buf = []
+            chunks.extend(chunk_text_recursive(p, chunk_size, chunk_overlap, level + 1))
+            continue
+        if buf and len(joiner.join(buf + [p])) > chunk_size:
+            chunks.append(joiner.join(buf))
+            seed, size = [], 0                       # trailing pieces up to chunk_overlap chars
+            for prev in reversed(buf):
+                if size + len(prev) > chunk_overlap:
+                    break
+                seed.insert(0, prev)
+                size += len(prev) + len(joiner)
+            while seed and len(joiner.join(seed + [p])) > chunk_size:
+                seed.pop(0)
+            buf = seed
+        buf.append(p)
+    if buf:
+        chunks.append(joiner.join(buf))
+    return chunks
+
 # function to develop embeddings - enter the **Sentence Transformer**
 def embed_chunks(chunks: list[str]) -> list[list[float]]:
     """
