@@ -1,0 +1,54 @@
+[
+  {
+    "strategy": "v0 line-packed (original)",
+    "chunks": 61,
+    "mean_chars": 463,
+    "min_chars": 49,
+    "max_chars": 501,
+    "clean_end": 31,
+    "clean_start": 82,
+    "answer_intact": 100,
+    "hit@1": 60,
+    "hit@3": 60,
+    "embedder": "tfidf"
+  },
+  {
+    "strategy": "sentence-aware 500/50",
+    "chunks": 63,
+    "mean_chars": 452,
+    "min_chars": 249,
+    "max_chars": 497,
+    "clean_end": 98,
+    "clean_start": 95,
+    "answer_intact": 100,
+    "hit@1": 60,
+    "hit@3": 60,
+    "embedder": "tfidf"
+  },
+  {
+    "strategy": "sentence-aware 500/120",
+    "chunks": 75,
+    "mean_chars": 449,
+    "min_chars": 321,
+    "max_chars": 500,
+    "clean_end": 99,
+    "clean_start": 95,
+    "answer_intact": 100,
+    "hit@1": 60,
+    "hit@3": 60,
+    "embedder": "tfidf"
+  },
+  {
+    "strategy": "recursive 500/50",
+    "chunks": 70,
+    "mean_chars": 406,
+    "min_chars": 47,
+    "max_chars": 499,
+    "clean_end": 73,
+    "clean_start": 96,
+    "answer_intact": 100,
+    "hit@1": 60,
+    "hit@3": 60,
+    "embedder": "tfidf"
+  }
+]
