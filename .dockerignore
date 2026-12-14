@@ -1,0 +1,15 @@
+.env
+.env.*
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+*.pyo
+chroma_store/
+uploads/
+eval_chunking.py
+plot_chunking.py
+docs/
+script.sh
+*.md
