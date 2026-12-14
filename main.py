@@ -13,7 +13,7 @@ import os, psutil, time, re
 load_dotenv()
 
 app = FastAPI()
-groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+llm_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 MODEL_NAME = os.getenv("MODEL_NAME")
 model = SentenceTransformer("all-MiniLM-L6-v2")
 dbclient = chromadb.PersistentClient(path = './chroma_store')
@@ -51,7 +51,7 @@ def check_status():
 
 # helper functions
 def route_query(query: str) -> str:
-    model_resp = groq_client.chat.completions.create(
+    model_resp = llm_client.chat.completions.create(
          model = MODEL_NAME,
         messages = [{'role': 'system', 'content':'you are a decision router. given a user query, decide if answering it requires retrieving information from uploaded documents. say YES if the query asks about specific documents, files, summaries, or domain-specific content. say NO if it is general knowledge. respond with only YES or NO.'},
         {'role':'user','content':query}]
@@ -60,7 +60,7 @@ def route_query(query: str) -> str:
 
 
 # retrieve_and_answer() function
-def retrieve_and_answer(query: str, groq_client, doc_id: str | None = None, n_results: int = 3) -> str:
+def retrieve_and_answer(query: str, llm_client, doc_id: str | None = None, n_results: int = 3) -> str:
     """
     Creating the retrieval function to get the context about the files referenced.
     """
@@ -75,7 +75,7 @@ def retrieve_and_answer(query: str, groq_client, doc_id: str | None = None, n_re
     print(res['documents'][0])
     context = " ".join(res['documents'][0])
     print("CONTEXT:", context[:500])
-    response = groq_client.chat.completions.create(
+    response = llm_client.chat.completions.create(
         model = MODEL_NAME, messages = [
             {'role':'system', 'content':f'you are a helpful assistant who will use this context to answer the queries : {context}'},
             {'role':'user','content':query}
@@ -85,7 +85,7 @@ def retrieve_and_answer(query: str, groq_client, doc_id: str | None = None, n_re
 
 
 def answer_directly(query: str) -> str:
-    response = groq_client.chat.completions.create(
+    response = llm_client.chat.completions.create(
         model = MODEL_NAME,
         messages = [
             {'role':'system', 'content': 'you are a helpful assistant who answers in the simplest way'},
@@ -100,12 +100,12 @@ def answer_directly(query: str) -> str:
 def ask_question(request: QueryRequest) -> QueryResponse:
     try:
         if request.doc_id is not None:
-            answer = retrieve_and_answer(request.query, groq_client, request.doc_id)
+            answer = retrieve_and_answer(request.query, llm_client, request.doc_id)
         else:
             decision = route_query(request.query)
             print(f'Query:{request.query} --> decision: {decision}')
             if 'YES' in decision:
-                answer = retrieve_and_answer(request.query, groq_client, request.doc_id)
+                answer = retrieve_and_answer(request.query, llm_client, request.doc_id)
             elif 'NO' in decision:
                 answer = answer_directly(request.query)
             else:
