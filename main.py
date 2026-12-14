@@ -1,10 +1,11 @@
 from sentence_transformers import SentenceTransformer
 from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.responses import HTMLResponse
 from pathlib import Path
 from pypdf import PdfReader
 from pydantic import BaseModel, Field
 from typing import Annotated
-from groq import Groq
+from groq import Groq, APIError
 from dotenv import load_dotenv
 import chromadb
 import os, psutil, time, re
@@ -29,6 +30,20 @@ class QueryRequest(BaseModel):
 
 class QueryResponse(BaseModel):
     ans: str
+
+@app.get('/', response_class=HTMLResponse)
+def serve_ui():
+    return open('static/index.html').read()
+
+@app.get('/documents')
+def list_documents():
+    try:
+        collection = dbclient.get_or_create_collection('documents')
+        result = collection.get(include=['metadatas'])
+        doc_ids = sorted({m['doc_id'] for m in result['metadatas']})
+    except Exception:
+        doc_ids = []
+    return {'documents': doc_ids}
 
 @app.get('/health')
 def check_status():
@@ -83,17 +98,22 @@ def answer_directly(query: str) -> str:
 # query function
 @app.post('/ask')
 def ask_question(request: QueryRequest) -> QueryResponse:
-    if request.doc_id is not None:
-        answer = retrieve_and_answer(request.query, groq_client, request.doc_id)
-    else:
-        decision = route_query(request.query)
-        print(f'Query:{request.query} --> decision: {decision}') # debugging
-        if 'YES' in decision:
+    try:
+        if request.doc_id is not None:
             answer = retrieve_and_answer(request.query, groq_client, request.doc_id)
-        elif 'NO' in decision:
-            answer = answer_directly(request.query)
         else:
-            answer = answer_directly(request.query) # this is the default fallback
+            decision = route_query(request.query)
+            print(f'Query:{request.query} --> decision: {decision}')
+            if 'YES' in decision:
+                answer = retrieve_and_answer(request.query, groq_client, request.doc_id)
+            elif 'NO' in decision:
+                answer = answer_directly(request.query)
+            else:
+                answer = answer_directly(request.query)
+    except APIError as e:
+        raise HTTPException(status_code=502, detail=f"LLM API error: {e.message}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
     return QueryResponse(ans=answer)
 
@@ -101,17 +121,21 @@ def ask_question(request: QueryRequest) -> QueryResponse:
 # uploading endpoints
 @app.post('/upload')
 async def upload_document(file: UploadFile):
+    if not file.filename or not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(status_code=400, detail="Only PDF files are supported")
+    safe_name = Path(file.filename).name
+    file_path = Path('uploads') / safe_name
     contents = await file.read()
-    file_path = f'uploads/{file.filename}'
     with open(file_path, 'wb') as f:
         f.write(contents)
-    text = parse_pdf(file_path)
+    text = parse_pdf(str(file_path))
     if not text.strip():
-        raise HTTPException(status_code = 400, detail = "PDF is not read right or its empty")
+        raise HTTPException(status_code=400, detail="PDF is empty or could not be read")
+    doc_id = Path(safe_name).stem
     chunks = chunk_text(text)
     embeddings = embed_chunks(chunks)
-    collection = store_in_chromadb(chunks, embeddings, doc_id = Path(file.filename).stem )
-    return {'filename': file.filename, 'status': True, 'chunks': collection.count()}
+    store_in_chromadb(chunks, embeddings, doc_id=doc_id)
+    return {'filename': safe_name, 'doc_id': doc_id, 'status': True, 'chunks': len(chunks)}
 
 
 """

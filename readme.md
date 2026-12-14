@@ -1,54 +1,111 @@
+# Agentic RAG Chatbot — FastAPI
 
+A retrieval-augmented generation (RAG) chatbot that lets you upload PDFs and ask questions about them. Built with FastAPI, ChromaDB, Sentence Transformers, and Groq.
 
-# Agentic RAG chatbot that is made with FastAPI
+---
 
+## Features
 
-## This  is V1!
+- **PDF upload** — parse, chunk, embed, and store in a persistent ChromaDB vector store
+- **Agentic routing** — queries are routed to either document retrieval or direct LLM answers
+- **Chat UI** — built-in web interface served at `/`
+- **API docs** — Swagger UI at `/docs`
 
-feat: complete RAG pipeline v1 with bash smoke test
+---
 
-- line-aware chunking replacing character-based
-- doc_id metadata filtering in ChromaDB
-- conditional routing bypass when doc_id provided
-- automated smoke test: health check + upload + ask
+## Quick start (local)
 
+**1. Install dependencies**
 
-### Automated Testing
-Make sure to give the script sufficient permission -> `chmod +x script.sh`
+```bash
+pip install -r requirements.txt
+```
 
-Then run it!
+**2. Set environment variables**
 
+```bash
+cp .env.example .env
+# Edit .env and fill in GROQ_API_KEY and MODEL_NAME
+```
 
-### Next Step:
-1. Then create neat UI (for now, make it similar to the [Agent Chat UI](https://agentchat.vercel.app/?apiUrl=http://localhost:2024&assistantId=agent))
-2. Update automate to ask user for custom file location and query. Currently, its set to the author's tested file and location.
+**3. Run the server**
 
+```bash
+uvicorn main:app --reload
+```
+
+Open `http://localhost:8000` to use the chat UI.
+
+---
+
+## Quick start (Docker)
+
+```bash
+# Build
+docker build -t rag-chatbot .
+
+# Run (mounts a local chroma store so data persists between runs)
+docker run -p 8000:8000 \
+    --env-file .env \
+    -v $(pwd)/chroma_store:/app/chroma_store \
+    rag-chatbot
+```
+
+Open `http://localhost:8000`.
+
+---
+
+## Smoke test
+
+```bash
+chmod +x script.sh
+./script.sh path/to/doc.pdf "your question here"
+```
+
+The script prompts for the PDF path and query if not passed as arguments, starts a local server, uploads the PDF, and runs a test query.
+
+---
+
+## API endpoints
+
+| Method | Path          | Description                          |
+|--------|---------------|--------------------------------------|
+| GET    | `/`           | Chat UI                              |
+| GET    | `/health`     | Health check                         |
+| GET    | `/documents`  | List uploaded document IDs           |
+| POST   | `/upload`     | Upload a PDF (multipart/form-data)   |
+| POST   | `/ask`        | Ask a question (JSON body)           |
+| GET    | `/docs`       | Swagger / OpenAPI UI                 |
+
+**POST /ask** body:
+```json
+{
+  "user": "alice",
+  "query": "What is the main topic?",
+  "doc_id": "my-doc"   // optional — scopes retrieval to one document
+}
+```
+
+---
 
 ## Chunking experiments
 
-Four chunkers compared on one PDF (ProofFlow AI MVP document, 28k characters, 500-char chunks).
+Four chunkers compared on one PDF (28 k characters, 500-char target).
 
 ![Chunking comparison](docs/chunking_comparison.png)
 
-| Strategy | Chunks | Mean size | End on `. ! ?` | Start mid-sentence | Answer kept whole | Hit@3 (TF-IDF) |
-|---|---|---|---|---|---|---|
-| v0 line-packed (original) | 61 | 463 | 31% | 18% | 100% | 60% |
-| sentence-aware 500/50 | 63 | 452 | 98% | 5% | 100% | 60% |
-| sentence-aware 500/120 | 75 | 449 | 99% | 5% | 100% | 60% |
-| recursive 500/50 | 70 | 406 | 73% | 4% | 100% | 60% |
+| Strategy | Chunks | Mean size | End on `. ! ?` | Start mid-sentence | Hit@3 (TF-IDF) |
+|---|---|---|---|---|---|
+| v0 line-packed (original) | 61 | 463 | 31% | 18% | 60% |
+| sentence-aware 500/50 | 63 | 452 | 98% | 5% | 60% |
+| sentence-aware 500/120 | 75 | 449 | 99% | 5% | 60% |
+| recursive 500/50 | 70 | 406 | 73% | 4% | 60% |
 
-**What this shows**
-- Sentence-aware chunking fixes the original's real flaw: only 31% of its chunks ended on a sentence boundary, 98% do now.
-- Recursive splitting did not beat it on this PDF. pypdf output has almost no blank-line paragraph breaks (18 in 28k characters), so there is little structure for it to use. It should be re-tested on DOCX/Markdown.
-- Retrieval did not separate the strategies. The same 4 of 10 questions fail for all of them. They are paraphrases ("what is an Auditor not allowed to do?" vs the text "Read-only role") that a word-matching retriever misses, so that is a retriever limit, not a chunking effect.
+**Takeaway:** sentence-aware chunking fixes the original's main flaw (only 31% of chunks ended on a sentence boundary; now 98%). Retrieval quality is bounded by the word-matching retriever, not the chunker — all four strategies plateau at the same Hit@3.
 
-**Caveats**
-- One document and 10 hand-written questions. Treat the differences as directional.
-- The retrieval column uses a TF-IDF stand-in because the MiniLM model was not downloadable where this was run. Re-run with the real embedder:
+Re-run with the real MiniLM embedder:
 
 ```bash
 python eval_chunking.py path/to/doc.pdf --json docs/chunking_results_minilm.json
 python plot_chunking.py docs/chunking_results_minilm.json docs/chunking_comparison.png
 ```
-
-`eval_chunking.py` reads the chunkers straight from `main.py`; edit `QUESTIONS` at the top when you change the PDF.
