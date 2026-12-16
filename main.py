@@ -242,8 +242,11 @@ def chunk_text_recursive(text: str, chunk_size: int = 500, chunk_overlap: int = 
         chunks.append(joiner.join(buf))
     return chunks
 
-def embed_chunks(chunks: list[str]) -> list[list[float]]:
-    return [list(e) for e in _ef(chunks)]
+def embed_chunks(chunks: list[str], batch_size: int = 8) -> list[list[float]]:
+    out = []
+    for i in range(0, len(chunks), batch_size):
+        out.extend([list(e) for e in _ef(chunks[i:i + batch_size])])
+    return out
 
 # storing inside the vector store
 def store_in_chromadb(chunks: list[str], embeddings: list[list[str]], doc_id: str):
