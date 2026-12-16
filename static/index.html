@@ -518,8 +518,11 @@
 
         try {
             const r    = await fetch('/upload', { method: 'POST', body: form });
+            if (!r.ok) {
+                const msg = await r.text();
+                throw new Error(msg || `Upload failed (${r.status})`);
+            }
             const data = await r.json();
-            if (!r.ok) throw new Error(data.detail || 'Upload failed');
             setUploadStatus('✓ ' + data.filename + ' — ' + data.chunks + ' chunks', 'success');
             if (!documents.includes(data.doc_id)) {
                 documents.push(data.doc_id);
@@ -561,8 +564,13 @@
                 headers: { 'Content-Type': 'application/json' },
                 body:    JSON.stringify({ user: 'user', query: query, doc_id: selectedDoc || null })
             });
+            if (!r.ok) {
+                const msg = await r.text();
+                let detail = msg;
+                try { detail = JSON.parse(msg).detail || msg; } catch {}
+                throw new Error(detail || `Error (${r.status})`);
+            }
             const data = await r.json();
-            if (!r.ok) throw new Error(data.detail || 'Error from server');
             removeThinking(thinkingId);
             addMessage('assistant', data.ans);
         } catch (err) {
