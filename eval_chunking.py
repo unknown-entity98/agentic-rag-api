@@ -2,10 +2,9 @@
 Compare chunking strategies on a PDF.
 
 Usage:
-    python eval_chunking.py path/to/doc.pdf                  # MiniLM embeddings (what the API uses)
-    python eval_chunking.py path/to/doc.pdf --embedder tfidf # no model download needed
-    python eval_chunking.py path/to/doc.pdf --no-qa          # structural metrics only (any PDF)
-    python eval_chunking.py path/to/doc.pdf --auto-qa        # LLM generates questions from the PDF
+    python eval_chunking.py path/to/doc.pdf                  # structural metrics (default)
+    python eval_chunking.py path/to/doc.pdf --auto-qa        # LLM generates questions, adds hit@k
+    python eval_chunking.py path/to/doc.pdf --embedder tfidf # use TF-IDF instead of MiniLM for --auto-qa
 
 Metrics
   answer_intact  % of questions whose answer text appears whole inside ONE chunk
@@ -26,30 +25,6 @@ from pathlib import Path
 
 from pypdf import PdfReader
 
-# (question, text that must appear, lowercased, in a retrieved chunk). Written against
-# the ProofFlow AI MVP Product Document - swap these when you change the PDF.
-QUESTIONS = [
-    ("What principle does the document give for how blockchain should be used?",
-     "proof, not storage"),
-    ("What does Fablo do in the MVP?",
-     "generate and run a local fabric network from a configuration file"),
-    ("What sensitivity level must a generated report inherit?",
-     "highest sensitivity level of its source documents"),
-    ("What is an Auditor not allowed to do?",
-     "read-only role"),
-    ("What is the permission-aware retrieval rule for the AI system?",
-     "never retrieve first and filter later"),
-    ("Which ledger event is logged when a final hash is locked?",
-     "versionadded / finalhashlocked"),
-    ("Which file types can be uploaded?",
-     "pdf, docx and txt"),
-    ("What must stay human-approved in the MVP?",
-     "high-risk actions must stay human-approved"),
-    ("Which role cannot modify ledger records?",
-     "cannot modify ledger records or change policy rules unless also an admin"),
-    ("What happens to a report built from one confidential contract and two internal policies?",
-     "becomes confidential by default"),
-]
 
 
 def chunk_text_v0(text: str, chunk_size: int = 500, chunk_overlap: int = 50) -> list[str]:
@@ -172,16 +147,14 @@ def evaluate_no_qa(name, chunks):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("pdf")
-    ap.add_argument("--main", default=str(Path(__file__).with_name("main.py")))
+    ap.add_argument("--main",     default=str(Path(__file__).with_name("main.py")))
     ap.add_argument("--embedder", choices=["minilm", "tfidf"], default="minilm")
-    ap.add_argument("--json", help="write results to this file")
-    ap.add_argument("--no-qa",   action="store_true", help="structural metrics only, skip retrieval eval")
-    ap.add_argument("--auto-qa", action="store_true", help="use LLM to generate questions from the PDF")
+    ap.add_argument("--json",     help="write results to this file")
+    ap.add_argument("--auto-qa",  action="store_true", help="LLM generates questions, adds hit@k metrics")
     args = ap.parse_args()
 
     pages = [p.extract_text() for p in PdfReader(args.pdf).pages]
     text  = "\n\n".join(p for p in pages if p)
-    full  = norm(text)
 
     sentence, recursive = load_chunkers(args.main)
     strategies = [
@@ -191,23 +164,10 @@ def main():
         ("recursive 500/50",          recursive(text, 500, 50)),
     ]
 
-    if args.no_qa:
-        results = [evaluate_no_qa(n, c) for n, c in strategies]
-        cols = ["strategy", "chunks", "mean_chars", "clean_end", "clean_start"]
-        print(f"structural metrics only (--no-qa)")
-    else:
-        questions = QUESTIONS
-        if args.auto_qa:
-            print("Generating questions from PDF via LLM…")
-            questions = auto_generate_questions(text)
-            print(f"Generated {len(questions)} valid Q&A pairs")
-        else:
-            missing = [a for _, a in questions if a not in full]
-            if missing:
-                raise SystemExit(
-                    f"answers not found in the PDF text (fix QUESTIONS or use --no-qa / --auto-qa):\n"
-                    + "\n".join(f"  {a}" for a in missing)
-                )
+    if args.auto_qa:
+        print("Generating questions from PDF via LLM…")
+        questions = auto_generate_questions(text)
+        print(f"Generated {len(questions)} valid Q&A pairs")
         rank    = make_retriever(args.embedder)
         results = [evaluate(n, c, rank, questions) for n, c in strategies]
         for r in results:
@@ -215,6 +175,9 @@ def main():
         cols = ["strategy", "chunks", "mean_chars", "clean_end", "clean_start",
                 "answer_intact", "hit@1", "hit@3"]
         print(f"embedder: {args.embedder}   questions: {len(questions)}")
+    else:
+        results = [evaluate_no_qa(n, c) for n, c in strategies]
+        cols    = ["strategy", "chunks", "mean_chars", "clean_end", "clean_start"]
 
     print(" | ".join(cols))
     for r in results:
