@@ -523,19 +523,44 @@
                 throw new Error(msg || `Upload failed (${r.status})`);
             }
             const data = await r.json();
-            setUploadStatus('✓ ' + data.filename + ' — ' + data.chunks + ' chunks', 'success');
+            setUploadStatus('⏳ Embedding ' + data.filename + '…', '');
             if (!documents.includes(data.doc_id)) {
                 documents.push(data.doc_id);
             }
             renderDocs();
-            selectDoc(data.doc_id);
+            // poll until embedding finishes
+            await pollUntilDone(data.doc_id, data.filename, data.chunks);
         } catch (err) {
             setUploadStatus('✗ ' + err.message, 'error');
-        } finally {
             btn.disabled    = false;
             btn.textContent = '📎 Upload PDF';
         }
     });
+
+    async function pollUntilDone(doc_id, filename, chunks) {
+        const btn = document.getElementById('uploadBtn');
+        for (let i = 0; i < 120; i++) {
+            await new Promise(r => setTimeout(r, 2000));
+            const res = await fetch(`/documents/${encodeURIComponent(doc_id)}/status`);
+            const job = await res.json();
+            if (job.status === 'done') {
+                setUploadStatus('✓ ' + filename + ' — ' + (job.chunks ?? chunks) + ' chunks', 'success');
+                selectDoc(doc_id);
+                btn.disabled    = false;
+                btn.textContent = '📎 Upload PDF';
+                return;
+            }
+            if (job.status === 'error') {
+                setUploadStatus('✗ Embedding failed: ' + (job.error || 'unknown error'), 'error');
+                btn.disabled    = false;
+                btn.textContent = '📎 Upload PDF';
+                return;
+            }
+        }
+        setUploadStatus('✗ Timed out waiting for embedding', 'error');
+        btn.disabled    = false;
+        btn.textContent = '📎 Upload PDF';
+    }
 
     function setUploadStatus(msg, cls) {
         const el = document.getElementById('uploadStatus');

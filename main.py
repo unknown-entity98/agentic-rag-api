@@ -1,4 +1,5 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, UploadFile, File, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse
 from pathlib import Path
 from pypdf import PdfReader
@@ -12,10 +13,17 @@ import os, psutil, time, re
 
 load_dotenv()
 
-app = FastAPI()
+_ef = DefaultEmbeddingFunction()
+_jobs: dict = {}  # doc_id -> {"status": "processing"|"done"|"error", ...}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _ef(["warmup"])  # pre-load ONNX model so first upload doesn't pay the download cost
+    yield
+
+app = FastAPI(lifespan=lifespan)
 llm_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 MODEL_NAME = os.getenv("MODEL_NAME")
-_ef = DefaultEmbeddingFunction()
 dbclient = chromadb.PersistentClient(path = './chroma_store')
 
 
@@ -118,9 +126,18 @@ def ask_question(request: QueryRequest) -> QueryResponse:
     return QueryResponse(ans=answer)
 
 
+def _embed_and_store(chunks: list[str], doc_id: str) -> None:
+    try:
+        embeddings = embed_chunks(chunks)
+        store_in_chromadb(chunks, embeddings, doc_id=doc_id)
+        _jobs[doc_id] = {"status": "done", "chunks": len(chunks)}
+    except Exception as e:
+        _jobs[doc_id] = {"status": "error", "error": str(e)}
+
+
 # uploading endpoints
 @app.post('/upload')
-async def upload_document(file: UploadFile):
+async def upload_document(file: UploadFile, background_tasks: BackgroundTasks):
     if not file.filename or not file.filename.lower().endswith('.pdf'):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
     safe_name = Path(file.filename).name
@@ -133,9 +150,14 @@ async def upload_document(file: UploadFile):
         raise HTTPException(status_code=400, detail="PDF is empty or could not be read")
     doc_id = Path(safe_name).stem
     chunks = chunk_text(text)
-    embeddings = embed_chunks(chunks)
-    store_in_chromadb(chunks, embeddings, doc_id=doc_id)
-    return {'filename': safe_name, 'doc_id': doc_id, 'status': True, 'chunks': len(chunks)}
+    _jobs[doc_id] = {"status": "processing", "chunks": len(chunks)}
+    background_tasks.add_task(_embed_and_store, chunks, doc_id)
+    return {'filename': safe_name, 'doc_id': doc_id, 'status': 'processing', 'chunks': len(chunks)}
+
+
+@app.get('/documents/{doc_id}/status')
+def get_document_status(doc_id: str):
+    return _jobs.get(doc_id, {"status": "unknown"})
 
 
 """
@@ -245,7 +267,7 @@ def chunk_text_recursive(text: str, chunk_size: int = 500, chunk_overlap: int = 
 def embed_chunks(chunks: list[str], batch_size: int = 8) -> list[list[float]]:
     out = []
     for i in range(0, len(chunks), batch_size):
-        out.extend([list(e) for e in _ef(chunks[i:i + batch_size])])
+        out.extend([e.tolist() for e in _ef(chunks[i:i + batch_size])])
     return out
 
 # storing inside the vector store
