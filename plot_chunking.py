@@ -8,15 +8,17 @@ import matplotlib.pyplot as plt
 
 src, out = sys.argv[1], sys.argv[2]
 res = json.load(open(src))
-embedder = res[0]["embedder"]
+embedder = res[0].get("embedder") or "structural"
 COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"]   # fixed per strategy (validated palette)
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
-panels = [
-    ("clean_end", "Chunks ending on a sentence boundary (%)"),
-    ("answer_intact", "Answer kept whole in one chunk (%)"),
-    ("hit@3", f"Answer in top-3 retrieved (%)\nTF-IDF stand-in for MiniLM, 10 questions"),
+all_panels = [
+    ("clean_end",      "Chunks ending on a sentence boundary (%)"),
+    ("answer_intact",  "Answer kept whole in one chunk (%)"),
+    ("hit@3",          f"Answer in top-3 retrieved (%)\nembedder: {embedder}, {len(res[0].get('hit@3', []) or [])} questions"),
 ]
-fig, axes = plt.subplots(1, 3, figsize=(13, 4.6), facecolor="white")
+panels = [(k, t) for k, t in all_panels if isinstance(res[0].get(k), (int, float))]
+fig, axes = plt.subplots(1, len(panels), figsize=(5 * len(panels), 4.6), facecolor="white")
+axes = [axes] if len(panels) == 1 else list(axes)
 for ax, (key, title) in zip(axes, panels):
     vals = [r[key] for r in res]
     bars = ax.bar(range(len(res)), vals, color=COLORS, width=0.68, edgecolor="white", linewidth=2)

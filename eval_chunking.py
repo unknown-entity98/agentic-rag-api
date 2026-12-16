@@ -140,7 +140,7 @@ def evaluate_no_qa(name, chunks):
         "min_chars": min(L), "max_chars": max(L),
         "clean_end":   round(100 * sum(c.rstrip()[-1] in ".!?" for c in chunks) / len(chunks)),
         "clean_start": round(100 * sum(not c.lstrip()[0].islower() for c in chunks) / len(chunks)),
-        "answer_intact": "n/a", "hit@1": "n/a", "hit@3": "n/a",
+        "answer_intact": None, "hit@1": None, "hit@3": None, "embedder": None,
     }
 
 
