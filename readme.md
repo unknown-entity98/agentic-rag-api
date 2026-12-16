@@ -94,6 +94,15 @@ Four chunkers compared on one PDF (28 k characters, 500-char target).
 
 ![Chunking comparison](docs/chunking_comparison.png)
 
+### Strategies
+
+| Strategy | How it works |
+|---|---|
+| **v0 line-packed** | Splits on `\n`, packs lines until the chunk hits 500 chars. Overlap is ignored. This is the original baseline. |
+| **sentence-aware 500/50** | Collapses PDF line-wraps, then splits on sentence boundaries (`. ! ?`). Packs sentences up to 500 chars; seeds the next chunk with the trailing sentences that fit in 50 chars. |
+| **sentence-aware 500/120** | Same as above with a wider 120-char overlap — more context repetition between chunks, useful for longer answers that span sentence groups. |
+| **recursive 500/50** | Tries the coarsest boundary first (paragraph breaks `\n\n`), falls back to sentences, then words, then characters if a piece is still over 500 chars. Overlap is by whole pieces at whatever level was used. |
+
 | Strategy | Chunks | Mean size | End on `. ! ?` | Start mid-sentence | Hit@3 (TF-IDF) |
 |---|---|---|---|---|---|
 | v0 line-packed (original) | 61 | 463 | 31% | 18% | 60% |
