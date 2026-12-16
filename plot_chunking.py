@@ -33,9 +33,10 @@ for ax, (key, title) in zip(axes, panels):
     ax.yaxis.grid(True, color=GRID, linewidth=0.8); ax.set_axisbelow(True)
     ax.tick_params(axis="y", colors=MUTED, length=0, labelsize=9)
 handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in COLORS]
-fig.legend(handles, [r["strategy"] for r in res], loc="lower center", ncol=4, frameon=False,
+fig.legend(handles, [r["strategy"] for r in res], loc="lower center", ncol=2, frameon=False,
            fontsize=10, labelcolor=INK)
-fig.suptitle("Chunking strategies on the ProofFlow AI PDF (28k chars, 500-char chunks)",
+total_chars = sum(r["mean_chars"] * r["chunks"] for r in res) // len(res)
+fig.suptitle(f"Chunking strategies  ·  ~{total_chars:,} chars  ·  500-char target",
              fontsize=12.5, color=INK, x=0.01, ha="left", y=0.99)
-fig.tight_layout(rect=(0, 0.08, 1, 0.95))
-fig.savefig(out, dpi=150, facecolor="white")
+fig.tight_layout(rect=(0, 0.14, 1, 0.95))
+fig.savefig(out, dpi=150, facecolor="white", bbox_inches="tight")
