@@ -4,6 +4,8 @@ Compare chunking strategies on a PDF.
 Usage:
     python eval_chunking.py path/to/doc.pdf                  # MiniLM embeddings (what the API uses)
     python eval_chunking.py path/to/doc.pdf --embedder tfidf # no model download needed
+    python eval_chunking.py path/to/doc.pdf --no-qa          # structural metrics only (any PDF)
+    python eval_chunking.py path/to/doc.pdf --auto-qa        # LLM generates questions from the PDF
 
 Metrics
   answer_intact  % of questions whose answer text appears whole inside ONE chunk
@@ -101,15 +103,17 @@ def make_retriever(kind: str):
     return rank
 
 
-def evaluate(name, chunks, rank):
+def evaluate(name, chunks, rank, questions=None):
+    if questions is None:
+        questions = QUESTIONS
     flat = [norm(c) for c in chunks]
-    intact = sum(any(a in c for c in flat) for _, a in QUESTIONS)
+    intact = sum(any(a in c for c in flat) for _, a in questions)
     h1 = h3 = 0
-    for q, a in QUESTIONS:
+    for q, a in questions:
         order = rank(q, chunks)
         h1 += a in flat[order[0]]
         h3 += any(a in flat[i] for i in order[:3])
-    n = len(QUESTIONS)
+    n = len(questions)
     L = [len(c) for c in chunks]
     return {
         "strategy": name, "chunks": len(chunks), "mean_chars": int(st.mean(L)),
@@ -121,36 +125,97 @@ def evaluate(name, chunks, rank):
     }
 
 
+def auto_generate_questions(text: str, n: int = 10) -> list[tuple[str, str]]:
+    """Ask the LLM to produce (question, answer_substring) pairs from the PDF text."""
+    import os
+    from groq import Groq
+    from dotenv import load_dotenv
+    load_dotenv()
+    client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+    model  = os.getenv("MODEL_NAME")
+    sample = text[:6000]  # first ~6k chars as context
+    prompt = (
+        f"Here is the start of a document:\n\n{sample}\n\n"
+        f"Generate {n} factual question-answer pairs about this document. "
+        "Each answer must be a SHORT phrase (3-10 words) that appears VERBATIM (lowercased) in the document. "
+        "Reply ONLY with lines in the format: Q: <question> | A: <exact_phrase>"
+    )
+    resp = client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    pairs = []
+    for line in resp.choices[0].message.content.splitlines():
+        if "Q:" in line and "| A:" in line:
+            q_part, a_part = line.split("| A:", 1)
+            q = q_part.replace("Q:", "").strip()
+            a = a_part.strip().lower()
+            if a and a in norm(text):
+                pairs.append((q, a))
+    if not pairs:
+        raise SystemExit("auto-qa: LLM returned no valid pairs — try --no-qa instead")
+    return pairs
+
+
+def evaluate_no_qa(name, chunks):
+    """Structural metrics only — no retrieval needed."""
+    L = [len(c) for c in chunks]
+    return {
+        "strategy": name, "chunks": len(chunks), "mean_chars": int(st.mean(L)),
+        "min_chars": min(L), "max_chars": max(L),
+        "clean_end":   round(100 * sum(c.rstrip()[-1] in ".!?" for c in chunks) / len(chunks)),
+        "clean_start": round(100 * sum(not c.lstrip()[0].islower() for c in chunks) / len(chunks)),
+        "answer_intact": "n/a", "hit@1": "n/a", "hit@3": "n/a",
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("pdf")
     ap.add_argument("--main", default=str(Path(__file__).with_name("main.py")))
     ap.add_argument("--embedder", choices=["minilm", "tfidf"], default="minilm")
     ap.add_argument("--json", help="write results to this file")
+    ap.add_argument("--no-qa",   action="store_true", help="structural metrics only, skip retrieval eval")
+    ap.add_argument("--auto-qa", action="store_true", help="use LLM to generate questions from the PDF")
     args = ap.parse_args()
 
     pages = [p.extract_text() for p in PdfReader(args.pdf).pages]
-    text = "\n\n".join(p for p in pages if p)
-    full = norm(text)
-    missing = [a for _, a in QUESTIONS if a not in full]
-    if missing:
-        raise SystemExit(f"answers not found in the PDF text (fix QUESTIONS): {missing}")
+    text  = "\n\n".join(p for p in pages if p)
+    full  = norm(text)
 
     sentence, recursive = load_chunkers(args.main)
     strategies = [
         ("v0 line-packed (original)", chunk_text_v0(text, 500, 50)),
-        ("sentence-aware 500/50", sentence(text, 500, 50)),
-        ("sentence-aware 500/120", sentence(text, 500, 120)),
-        ("recursive 500/50", recursive(text, 500, 50)),
+        ("sentence-aware 500/50",     sentence(text, 500, 50)),
+        ("sentence-aware 500/120",    sentence(text, 500, 120)),
+        ("recursive 500/50",          recursive(text, 500, 50)),
     ]
-    rank = make_retriever(args.embedder)
-    results = [evaluate(n, c, rank) for n, c in strategies]
-    for r in results:
-        r["embedder"] = args.embedder
 
-    cols = ["strategy", "chunks", "mean_chars", "clean_end", "clean_start",
-            "answer_intact", "hit@1", "hit@3"]
-    print(f"embedder: {args.embedder}   questions: {len(QUESTIONS)}")
+    if args.no_qa:
+        results = [evaluate_no_qa(n, c) for n, c in strategies]
+        cols = ["strategy", "chunks", "mean_chars", "clean_end", "clean_start"]
+        print(f"structural metrics only (--no-qa)")
+    else:
+        questions = QUESTIONS
+        if args.auto_qa:
+            print("Generating questions from PDF via LLM…")
+            questions = auto_generate_questions(text)
+            print(f"Generated {len(questions)} valid Q&A pairs")
+        else:
+            missing = [a for _, a in questions if a not in full]
+            if missing:
+                raise SystemExit(
+                    f"answers not found in the PDF text (fix QUESTIONS or use --no-qa / --auto-qa):\n"
+                    + "\n".join(f"  {a}" for a in missing)
+                )
+        rank    = make_retriever(args.embedder)
+        results = [evaluate(n, c, rank, questions) for n, c in strategies]
+        for r in results:
+            r["embedder"] = args.embedder
+        cols = ["strategy", "chunks", "mean_chars", "clean_end", "clean_start",
+                "answer_intact", "hit@1", "hit@3"]
+        print(f"embedder: {args.embedder}   questions: {len(questions)}")
+
     print(" | ".join(cols))
     for r in results:
         print(" | ".join(str(r[c]) for c in cols))
