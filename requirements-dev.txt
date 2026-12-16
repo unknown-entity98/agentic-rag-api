@@ -1,0 +1,5 @@
+# extras for running eval_chunking.py and plot_chunking.py
+-r requirements.txt
+matplotlib
+scikit-learn
+sentence_transformers==5.5.1

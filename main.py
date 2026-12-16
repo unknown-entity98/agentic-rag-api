@@ -1,4 +1,3 @@
-from sentence_transformers import SentenceTransformer
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse
 from pathlib import Path
@@ -7,6 +6,7 @@ from pydantic import BaseModel, Field
 from typing import Annotated
 from groq import Groq, APIError
 from dotenv import load_dotenv
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 import chromadb
 import os, psutil, time, re
 
@@ -15,7 +15,7 @@ load_dotenv()
 app = FastAPI()
 llm_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 MODEL_NAME = os.getenv("MODEL_NAME")
-model = SentenceTransformer("all-MiniLM-L6-v2")
+_ef = DefaultEmbeddingFunction()
 dbclient = chromadb.PersistentClient(path = './chroma_store')
 
 
@@ -242,13 +242,8 @@ def chunk_text_recursive(text: str, chunk_size: int = 500, chunk_overlap: int = 
         chunks.append(joiner.join(buf))
     return chunks
 
-# function to develop embeddings - enter the **Sentence Transformer**
 def embed_chunks(chunks: list[str]) -> list[list[float]]:
-    """
-    Creating the embeddings of the chunks using MiniLM model.
-    """
-    embeddings = model.encode(chunks)
-    return embeddings.tolist()
+    return [list(e) for e in _ef(chunks)]
 
 # storing inside the vector store
 def store_in_chromadb(chunks: list[str], embeddings: list[list[str]], doc_id: str):
